@@ -4,6 +4,20 @@ import { supabase } from '../../../lib/supabase'
 import { useRACPDBackendFeaturesNotificacionesConfiguracionNotificacionesEndpoint } from '../../../api/generated/api/api'
 import { claveAplicacion, desvincularPush, guardarSuscripcion, leerRegistroPush, soportaPush, retirarSuscripcionAjena } from '../dispositivoPush'
 
+async function obtenerTrabajadorActivo(): Promise<ServiceWorkerRegistration> {
+  const registro = (await navigator.serviceWorker.getRegistration())
+    ?? (await navigator.serviceWorker.register('/sw.js'))
+  if (registro.active) return registro
+
+  const preparado = await Promise.race<ServiceWorkerRegistration | null>([
+    navigator.serviceWorker.ready,
+    new Promise((resolve) => window.setTimeout(() => resolve(null), 6000)),
+  ])
+  if (preparado?.active) return preparado
+
+  throw new Error('La aplicación aún se está preparando. Recarga e inténtalo de nuevo.')
+}
+
 export function useNotificacionesPush() {
   const { data: usuarioId } = useSWR('push:cuenta', async () => (await supabase.auth.getSession()).data.session?.user.id ?? null)
   useEffect(() => {
@@ -29,24 +43,36 @@ export function useNotificacionesPush() {
   const disponible = configuracion?.status === 200 && configuracion.data.disponible
   const activa = dispositivo?.activa === true && dispositivo.permiso === 'granted' && configuracion?.status === 200 && configuracion.data.suscripcionActiva
   const bloqueado = compatible && dispositivo?.permiso === 'denied'
-  const cambiar = async () => {
-    if (!usuarioId || operacion) return
+  const listo = Boolean(usuarioId) && !cargando && dispositivo !== undefined
+  const cambiar = async (): Promise<boolean> => {
+    if (!usuarioId || operacion) return false
     setError(null)
     setOperacion(activa ? 'desactivando' : 'activando')
     try {
-      if (activa) await desvincularPush()
-      else {
+      if (activa) {
+        await desvincularPush()
+        try {
+          window.sessionStorage.setItem(`racpd:push:prompt-descartado:${usuarioId}`, '1')
+        } catch {
+          // Ignorar si sessionStorage no está disponible
+        }
+      } else {
         const permiso = await Notification.requestPermission()
         if (permiso !== 'granted') throw new Error('No se concedió permiso. Puedes cambiarlo en los ajustes del navegador.')
         if (configuracion?.status !== 200 || !configuracion.data.clavePublicaVapid) throw new Error('El servicio de notificaciones no está configurado.')
         await retirarSuscripcionAjena(usuarioId)
-        const trabajador = await navigator.serviceWorker.getRegistration()
-        if (!trabajador?.active) throw new Error('La aplicación aún se está preparando. Recarga e inténtalo de nuevo.')
+        const trabajador = await obtenerTrabajadorActivo()
         const suscripcion = await trabajador.pushManager.getSubscription() ?? await trabajador.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveAplicacion(configuracion.data.clavePublicaVapid) })
         await guardarSuscripcion(suscripcion, usuarioId)
       }
-    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo actualizar este dispositivo. Revisa tu conexión y reintenta.') }
-    finally { setOperacion(null); await Promise.all([refrescar(), refrescarConfiguracion()]) }
+      return true
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo actualizar este dispositivo. Revisa tu conexión y reintenta.')
+      return false
+    } finally {
+      setOperacion(null)
+      await Promise.all([refrescar(), refrescarConfiguracion()])
+    }
   }
   const mensaje = !compatible ? 'Este navegador necesita HTTPS y compatibilidad con notificaciones push.'
     : bloqueado ? 'El permiso está bloqueado. Habilítalo desde los ajustes del navegador.'
@@ -54,5 +80,18 @@ export function useNotificacionesPush() {
     : cargando ? 'Comprobando disponibilidad…'
     : !disponible || errorConfiguracion ? 'El servicio no está disponible. Puedes seguir usando la aplicación.'
     : 'Activa este dispositivo para recibir avisos importantes de tu red de cuidados.'
-  return { activa, operacion, error, mensaje, cambiar, deshabilitado: !!operacion || !compatible || bloqueado || !usuarioId || (!activa && !disponible) }
+  return {
+    activa,
+    operacion,
+    error,
+    mensaje,
+    cambiar,
+    deshabilitado: !!operacion || !compatible || bloqueado || !usuarioId || (!activa && !disponible),
+    usuarioId,
+    compatible,
+    disponible,
+    bloqueado,
+    cargando,
+    listo,
+  }
 }

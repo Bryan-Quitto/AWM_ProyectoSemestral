@@ -4,6 +4,7 @@ import { LayoutPrincipalMobile } from './LayoutPrincipalMobile'
 import { VerificadorPerfil } from './VerificadorPerfil'
 import { useVerificarCuentaActiva } from '../../autenticacion/useVerificarCuentaActiva'
 import { IndicadorConexion } from '../../components/common/IndicadorConexion'
+import { ModalActivarNotificacionesPush } from '../../components/ModalActivarNotificacionesPush'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 
 export const LayoutPrincipal = () => {
@@ -29,6 +30,7 @@ export const LayoutPrincipal = () => {
       */}
       <VerificadorPerfil />
       <IndicadorConexion />
+      <ModalActivarNotificacionesPush />
       {isMobile ? <LayoutPrincipalMobile /> : <LayoutPrincipalDesktop />}
     </>
   )
